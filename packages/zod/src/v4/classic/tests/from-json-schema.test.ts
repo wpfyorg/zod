@@ -420,6 +420,51 @@ test("oneOf schema (exclusive union)", () => {
   expect(() => schema.parse(true)).toThrow();
 });
 
+test("combining anyOf, oneOf, and allOf intersects every keyword", () => {
+  const anyOf: z.core.JSONSchema.JSONSchema[] = [{ type: "number", minimum: 5 }];
+  const oneOf: z.core.JSONSchema.JSONSchema[] = [{ type: "number" }, { type: "string" }];
+  const cases: Record<string, z.core.JSONSchema.JSONSchema> = {
+    "anyOf and oneOf": { anyOf, oneOf },
+    "oneOf and anyOf": { oneOf, anyOf },
+    "anyOf and allOf": { anyOf, allOf: [{ type: "number", maximum: 20 }] },
+    "oneOf and allOf": { oneOf, allOf: [{ type: "number", minimum: 5 }] },
+  };
+  for (const [name, json] of Object.entries(cases)) {
+    const schema = fromJSONSchema(json);
+    expect([name, schema.safeParse(12).success]).toEqual([name, true]);
+    expect([name, schema.safeParse(3).success]).toEqual([name, false]);
+    expect([name, schema.safeParse("yes").success]).toEqual([name, false]);
+  }
+
+  const anyOnly = fromJSONSchema({ anyOf });
+  expect([anyOnly.safeParse(12).success, anyOnly.safeParse(3).success, anyOnly.safeParse("yes").success]).toEqual([
+    true,
+    false,
+    false,
+  ]);
+  const oneOnly = fromJSONSchema({ oneOf });
+  expect([oneOnly.safeParse(12).success, oneOnly.safeParse(3).success, oneOnly.safeParse("yes").success]).toEqual([
+    true,
+    true,
+    true,
+  ]);
+});
+
+test("composition keeps a $ref or not: {} base without a type", () => {
+  const ref = fromJSONSchema({
+    $defs: { N: { type: "number", minimum: 5 } },
+    $ref: "#/$defs/N",
+    anyOf: [{ type: "number" }, { type: "string" }],
+  });
+  expect([ref.safeParse(12).success, ref.safeParse(3).success, ref.safeParse("yes").success]).toEqual([
+    true,
+    false,
+    false,
+  ]);
+  const never = fromJSONSchema({ not: {}, anyOf: [{ type: "number" }] });
+  expect([never.safeParse(12).success, never.safeParse("yes").success]).toEqual([false, false]);
+});
+
 test("type with anyOf creates intersection", () => {
   // type: string AND (type:string,minLength:5 OR type:string,pattern:^a)
   const schema = fromJSONSchema({

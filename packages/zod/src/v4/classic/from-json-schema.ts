@@ -812,7 +812,14 @@ function convertSchema(schema: JSONSchema.JSONSchema | boolean, ctx: ConversionC
 
   // Convert base schema first (ignoring composition keywords)
   let baseSchema = convertBaseSchema(schema, ctx);
-  const hasExplicitType = schema.type || schema.enum !== undefined || schema.const !== undefined;
+  const hasBaseSchema =
+    Boolean(schema.$ref) ||
+    Boolean(schema.type) ||
+    schema.enum !== undefined ||
+    schema.const !== undefined ||
+    schema.not !== undefined;
+  // track whether a previous keyword already constrained the value, so later composition intersects instead of replacing
+  let hasConstraint = hasBaseSchema;
 
   // Process composition keywords LAST (they can appear together)
 
@@ -820,23 +827,25 @@ function convertSchema(schema: JSONSchema.JSONSchema | boolean, ctx: ConversionC
   if (schema.anyOf && Array.isArray(schema.anyOf)) {
     const options = schema.anyOf.map((s) => convertSchema(s, ctx));
     const anyOfUnion = z.union(options as [ZodType, ZodType, ...ZodType[]]);
-    baseSchema = hasExplicitType ? allOf(baseSchema, anyOfUnion) : anyOfUnion;
+    baseSchema = hasConstraint ? allOf(baseSchema, anyOfUnion) : anyOfUnion;
+    hasConstraint = true;
   }
 
   // Handle oneOf - exclusive union (exactly one must match)
   if (schema.oneOf && Array.isArray(schema.oneOf)) {
     const options = schema.oneOf.map((s) => convertSchema(s, ctx));
     const oneOfUnion = z.xor(options as [ZodType, ZodType, ...ZodType[]]);
-    baseSchema = hasExplicitType ? allOf(baseSchema, oneOfUnion) : oneOfUnion;
+    baseSchema = hasConstraint ? allOf(baseSchema, oneOfUnion) : oneOfUnion;
+    hasConstraint = true;
   }
 
   // Handle allOf - wrap base schema with intersection
   if (schema.allOf && Array.isArray(schema.allOf)) {
     if (schema.allOf.length === 0) {
-      baseSchema = hasExplicitType ? baseSchema : z.any();
+      baseSchema = hasConstraint ? baseSchema : z.any();
     } else {
-      let result = hasExplicitType ? baseSchema : convertSchema(schema.allOf[0]!, ctx);
-      const startIdx = hasExplicitType ? 0 : 1;
+      let result = hasConstraint ? baseSchema : convertSchema(schema.allOf[0]!, ctx);
+      const startIdx = hasConstraint ? 0 : 1;
       for (let i = startIdx; i < schema.allOf.length; i++) {
         result = allOf(result, convertSchema(schema.allOf[i]!, ctx));
       }
